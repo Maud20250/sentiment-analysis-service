@@ -1,40 +1,85 @@
+#!/usr/bin/env python3
+"""Command-line client for the sentiment analysis service.
+
+    ./cli.py --text "I absolutely love this product"
+    ./cli.py --text "great" --text "awful" --url https://your-service-url
+    echo "the service was fine I guess" | ./cli.py --stdin
+"""
 
 import argparse
-import requests
 import json
+import os
+import sys
+
+import requests
+
+DEFAULT_URL = os.environ.get("SERVICE_URL", "http://localhost:8080")
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(description="Sentiment Analysis CLI Tool")
+    parser.add_argument("--text", action="append",
+                        help="Text to analyse. Repeat to send several at once.")
+    parser.add_argument("--stdin", action="store_true",
+                        help="Read the text to analyse from standard input.")
+    parser.add_argument("--url", default=DEFAULT_URL,
+                        help=f"Base URL of the service (default: {DEFAULT_URL})")
+    parser.add_argument("--raw", action="store_true",
+                        help="Print the raw JSON response.")
+    return parser
+
+
+def collect_texts(args, parser):
+    texts = list(args.text or [])
+
+    if args.stdin:
+        piped = sys.stdin.read().strip()
+        if piped:
+            texts.append(piped)
+
+    if not texts:
+        parser.error("provide at least one --text, or use --stdin")
+
+    return texts
+
+
+def format_result(result):
+    sentiment = result["sentiment"].upper()
+    snippet = result["text"]
+    if len(snippet) > 60:
+        snippet = snippet[:57] + "..."
+    return f"{sentiment:<9} ({result['confidence']:.2%})  {snippet}"
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="Sentiment Analysis CLI"
-    )
-
-    parser.add_argument(
-        "--text",
-        type=str,
-        required=True,
-        help="Text to analyze"
-    )
-
-    parser.add_argument(
-        "--url",
-        type=str,
-        default="http://localhost:8080/predict",
-        help="API endpoint URL"
-    )
-
+    parser = build_parser()
     args = parser.parse_args()
+    texts = collect_texts(args, parser)
 
-    payload = {"text": args.text}
+    endpoint = f"{args.url.rstrip('/')}/predict"
+    payload = {"text": texts if len(texts) > 1 else texts[0]}
 
     try:
-        response = requests.post(args.url, json=payload)
-        response.raise_for_status()
+        response = requests.post(endpoint, json=payload, timeout=60)
+    except requests.exceptions.RequestException as exc:
+        print(f"Could not reach {endpoint}: {exc}", file=sys.stderr)
+        sys.exit(1)
 
-        print(json.dumps(response.json(), indent=4))
+    try:
+        body = response.json()
+    except ValueError:
+        print(f"Non-JSON response ({response.status_code}): {response.text}",
+              file=sys.stderr)
+        sys.exit(1)
 
-    except requests.exceptions.RequestException as error:
-        print(f"API request failed: {error}")
+    if args.raw or body.get("status") != "success":
+        print(json.dumps(body, indent=4))
+        sys.exit(0 if response.ok else 1)
+
+    prediction = body["prediction"]
+    results = prediction if isinstance(prediction, list) else [prediction]
+    for result in results:
+        print(format_result(result))
 
 
 if __name__ == "__main__":

@@ -1,7 +1,13 @@
-﻿venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
-.env
-*.log
 venv/
+.venv/
+model_cache/
+.cache/
+.env
+*.pem
+.aws/
+.vscode/
+.idea/
+.DS_Store

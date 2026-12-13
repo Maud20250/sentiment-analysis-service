@@ -1,9 +1,10 @@
-
 venv/
-__pycache__/
-*.py[cod]
-.pytest_cache/
+.venv/
 .git/
-.env
-*.log
+__pycache__/
+.pytest_cache/
+model_cache/
 .cache/
+.env
+*.pem
+.aws/

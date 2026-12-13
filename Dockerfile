@@ -1,29 +1,34 @@
-
+# Not python:3.8 - torch 2.4 wheels start at Python 3.9
 FROM python:3.11-slim
-
-ENV PYTHONDONTWRITEBYTECODE=1
-ENV PYTHONUNBUFFERED=1
-ENV HF_HOME=/app/.cache/huggingface
 
 WORKDIR /app
 
-COPY requirements.txt .
+# Where Hugging Face caches model weights. Set before the download step so the
+# weights land inside the image.
+ENV HF_HOME=/app/model_cache \
+    TRANSFORMERS_OFFLINE=0 \
+    PYTHONUNBUFFERED=1 \
+    PORT=8080
 
+# Install the CPU-only build of torch first. The default PyPI wheel drags in
+# CUDA libraries that are useless on ECS Fargate, which has no GPU.
+COPY requirements.txt /app/
 RUN pip install --no-cache-dir --upgrade pip \
-    && pip install --no-cache-dir torch==2.4.1 --index-url https://download.pytorch.org/whl/cpu \
-    && pip install --no-cache-dir -r requirements.txt
+ && pip install --no-cache-dir torch==2.4.1 --index-url https://download.pytorch.org/whl/cpu \
+ && pip install --no-cache-dir -r requirements.txt
 
-# Download the pretrained sentiment model during image build
-RUN python -c "from transformers import pipeline; pipeline('sentiment-analysis', model='distilbert/distilbert-base-uncased-finetuned-sst-2-english')"
+COPY . /app/
 
-COPY . .
+# Download the model at build time rather than on first request.
+RUN python -c "import model; model.load_model(); print('Model cached at build time')"
 
-# Create a non-root user
-RUN useradd --create-home appuser \
-    && chown -R appuser:appuser /app
-
-USER appuser
+# The model is now local, so refuse any runtime network calls to the Hub.
+ENV TRANSFORMERS_OFFLINE=1
 
 EXPOSE 8080
+
+# Run as a non-root user
+RUN useradd --create-home --shell /bin/bash appuser && chown -R appuser:appuser /app
+USER appuser
 
 CMD ["gunicorn", "--bind", "0.0.0.0:8080", "--workers", "1", "--threads", "4", "--timeout", "120", "--preload", "app:app"]
